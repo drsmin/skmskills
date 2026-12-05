@@ -70,7 +70,7 @@ else
   printf '  ✗    .git/hooks/pre-commit 에 예산 가드가 없다 — bash scripts/install-hooks.sh\n'
   broken=$((broken + 1))
 fi
-mode=${BUDGET_MODE:-warn}
+mode=${BUDGET_MODE:-block}   # 가드(check-docs-budget.sh)의 기본값과 같게 — warn 으로 두면 conf 가 없는 저장소를 도입 모드로 오진한다
 if [ "$mode" = block ]; then
   printf '  ok   BUDGET_MODE=block — hard 초과면 커밋이 막힌다\n'
 else

@@ -478,7 +478,10 @@ if [ -f docs/decisions.md ]; then
     # `awk length()` 는 로케일을 탄다 — 빈 로케일에서 바이트를 센다(같은 표가 101자 vs 186자로
     # 갈렸고 **없는 HARD 로 커밋을 막았다**. §B-2 가 CLAUDE.md 에서 겪은 것과 같은 함정이다).
     # _chars 와 같은 방법으로 뗀다: 이어지는 바이트를 지우면 문자당 1바이트가 남는다.
-    _idx_rows() { LC_ALL=C tr -d '\r\200-\277' < docs/decisions.md; }
+    # **표 정렬 공백은 세지 않는다** — prettier 는 표 칸을 *표시 폭*(한글 2칸)으로 맞추므로 한글이
+    # 적은 행일수록 공백이 길어진다. 그대로 세면 가장 **짧은** 결정(「단축키 배치」)이 101자로 잡혀
+    # 고칠 수 없는 soft 가 떴다(실제로 겪었다). 연속 공백을 하나로 접어 **내용 길이**를 잰다.
+    _idx_rows() { LC_ALL=C tr -d '\r\200-\277' < docs/decisions.md | LC_ALL=C tr -s ' '; }
     idx_max=$(_idx_rows | LC_ALL=C awk -v re="$DEC_ROW_RE" '$0 ~ re { c = length($0); if (c > m) m = c } END { print m+0 }')
     _hr_record "  └ 인덱스 행 길이" "$idx_max" "$DECIDX_LEN_SOFT" "$DECIDX_LEN_HARD" "자"
     _idx_long() {
