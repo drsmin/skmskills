@@ -123,7 +123,12 @@ if ((!have_node)) || ! command -v "$runner" >/dev/null 2>&1; then
 fi
 
 if ! out=$(cd "$root" && eval "$TEST_CMD" 2>&1); then
-  deny "커밋 전 \`$TEST_CMD\` 가 실패해서 커밋을 막았다. 고친 뒤 다시 커밋한다 (마지막 30줄):
+  # check.sh 는 비중단이다 — 모든 GATE_STEPS 를 끝까지 돌리고 마지막 줄에
+  # `✗ 게이트 실패 (Ns) — N단계 실패: 이름 …` 를 남긴다. 꼬리 30줄만 보여 주면 여러 단계가
+  # 실패했을 때 앞쪽 실패의 원인이 잘리므로, 요약 줄을 맨 앞에 붙이고 꼬리를 뒤에 둔다.
+  # 요약 줄이 없으면(단일 테스트 러너를 TEST_CMD 로 둔 저장소) 기존 문구 그대로다.
+  fail_sum=$(printf '%s\n' "$out" | grep -E '^✗ 게이트 실패 ' | tail -1 | cut -c1-200)
+  deny "커밋 전 \`$TEST_CMD\` 가 실패해서 커밋을 막았다${fail_sum:+ — ${fail_sum#✗ }}. 고친 뒤 다시 커밋한다 (마지막 30줄):
 
 $(printf '%s\n' "$out" | tail -30)"
 fi
@@ -134,7 +139,9 @@ fi
 #    `skipped`·`todo`·`failed` 가 섞여도 마지막 괄호까지 통째로 집는다.
 # 게이트(check.sh)는 `✓ 게이트 통과 (Ns)` 를 마지막 줄로 남긴다 — 그 줄을 증거로 남기고,
 # 단일 테스트 러너를 TEST_CMD 로 둔 저장소는 기존처럼 테스트 건수를 집는다.
-gate_sum=$(printf '%s\n' "$out" | grep -E '^✓ ' | tail -1 | cut -c1-120)
-[ -n "$gate_sum" ] || gate_sum=$(printf '%s\n' "$out" | grep -oE 'Tests +[0-9]+ passed[^(]*\([0-9]+\)' | tail -1)
+# 게이트 통과 줄을 먼저 찾는다 — 단계별 `✓ 이름` 줄보다 마지막 전체 판정이 증거다.
+gate_sum=$(printf '%s\n' "$out" | grep -E '^✓ 게이트 통과 ' | tail -1 | cut -c1-120)
+[ -n "$gate_sum" ] || gate_sum=$(printf '%s\n' "$out" | grep -E '^✓ ' | tail -1 | cut -c1-120)
+[ -n "$gate_sum" ] || gate_sum=$(printf '%s\n' "$out" | grep -oE 'Tests +[0-9]+ passed[^(]*\([0-9]+\)|[0-9]+ passed in [0-9.]+s' | tail -1)
 trace allow "$gate_sum"
 exit 0

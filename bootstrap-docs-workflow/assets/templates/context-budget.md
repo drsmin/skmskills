@@ -191,7 +191,7 @@ bash scripts/install-hooks.sh         # pre-commit 훅 설치 (클론마다 1회
 ```
 
 커밋 훅의 `TEST_CMD` 는 부분 테스트가 아니라 이 전체 게이트(`bash scripts/check.sh`)다.
-`.github/workflows/ci.yml` 은 같은 `check.sh` 와 `check-docs-budget.sh`, `CI=true` 의
+`.github/workflows/ci.yml` 은 같은 `check.sh`(GATE_STEPS 에 예산 가드 포함)와 `CI=true` 의
 `self-check.sh` 를 돌린다 — 클론마다 다른 것은 CI 가 건너뛰고(건너뛴다고 적는다),
 커밋되는 `.claude/settings.json` 배선은 그대로 검사한다.
 

@@ -193,7 +193,7 @@ cp "<skill base dir>/assets/hooks/pre-commit-test.sh" scripts/hooks/   # 커밋 
 cp "<skill base dir>/assets/hooks/pre-read-size.sh"   scripts/hooks/   # 큰 파일 Read 차단 (§7)
 cp "<skill base dir>/assets/hooks/session-start-brief.sh" scripts/hooks/  # 브리핑 자동 주입 (§1)
 mkdir -p .github/workflows                                       # CI — PR 마다 같은 게이트
-cp "<skill base dir>/assets/templates/github-ci.yml" .github/workflows/ci.yml
+cp -n "<skill base dir>/assets/templates/github-ci.yml" .github/workflows/ci.yml   # 있으면 덮지 않는다 — 기존 워크플로에 병합
 chmod +x scripts/*.sh scripts/hooks/*.sh
 bash scripts/install-hooks.sh
 ```
@@ -237,13 +237,20 @@ bash scripts/install-hooks.sh
 
 ### CI — 같은 게이트를 GitHub Actions 에서도 돌린다
 
-`.github/workflows/ci.yml` 템플릿(`assets/templates/github-ci.yml`)을 심는다. 세 단계다:
-`bash scripts/check.sh`(전체 게이트) · `bash scripts/check-docs-budget.sh`(하드 차단은 가드가
-한다 — `self-check.sh` 는 **진단이라 hard 를 exit 1 로 만들지 않는다**) · `bash
-scripts/self-check.sh`(집행·훅 배선 진단). `self-check.sh` 는 `CI=true` 면 `.git/hooks`·훅 실행
+`.github/workflows/ci.yml` 템플릿(`assets/templates/github-ci.yml`)을 심는다. 두 스텝이다:
+`bash scripts/check.sh`(전체 게이트 — `GATE_STEPS` 에 `docs|bash scripts/check-docs-budget.sh` 가
+들어 있으므로 예산 가드까지 여기서 돈다. 하드 차단은 그 가드가 하고, `self-check.sh` 는
+**진단이라 hard 를 exit 1 로 만들지 않는다**) · `bash scripts/self-check.sh`(집행·훅 배선 진단).
+템플릿에는 `concurrency`(`cancel-in-progress: true`)와 `timeout-minutes: 15` 가 들어 있다.
+`self-check.sh` 는 `CI=true` 또는 `CI=1` 이면 `.git/hooks`·훅 실행
 로그처럼 **커밋되지 않아 클린 체크아웃에 없는 것**을 「집행 고장」으로 세지 않고 건너뛴 사실을
-적는다. 반대로 커밋되는 `.claude/settings.json` 배선은 CI 에서도 그대로 검사한다. 프로젝트
+적는다(`CI=false`·`CI=0` 은 CI 모드가 아니다 — 로컬로 검사한다). 반대로 커밋되는
+`.claude/settings.json` 배선은 CI 에서도 그대로 검사한다. 프로젝트
 러너(pnpm·python 등)의 설치 단계는 템플릿의 주석 처리한 setup 줄을 주석 해제해 채운다.
+
+⚠️ 기존 `.github/workflows/ci.yml` 이 있으면 `cp -n` 이 덮지 않는다 — 위 두 스텝을 기존
+워크플로에 병합한다. ⚠️ GitHub App 연결(봇 계정으로 푸시하는 경우)에 `workflows` 권한이 없으면
+`.github/workflows/` 푸시가 거부된다 — 그때는 App 권한을 주거나 사람이 직접 커밋한다.
 
 스크립트마다 한 줄 — **고치거나 출력이 낯설면 `reference/scripts.md` 를 먼저 읽는다** (각 스크립트가
 지키는 것, 함정, 확인법이 거기 있다):
@@ -256,10 +263,10 @@ scripts/self-check.sh`(집행·훅 배선 진단). `self-check.sh` 는 `CI=true`
 | `claude-md-sections.txt` | `CLAUDE.md` 허용 `##` 섹션 목록 — 섹션 스프롤 방지 |
 | `split-decisions.sh` | 한 파일 결정 기록 → `docs/decisions/<ID>.md` (기존 저장소용, `--dry-run` 먼저) |
 | `rotate-docs.sh` | session-log·끝난 todo Phase 를 `docs/archive/` 로 회전 (내용이 같을 때만 쓴다) |
-| `check.sh` | 전체 게이트: `GATE_STEPS` 성공 한 줄·실패 전문. 소스 파일 크기 `SRC_SOFT`/`SRC_HARD`. 로컬 커밋 훅·CI·손 실행이 모두 이걸 부른다 |
+| `check.sh` | 전체 게이트: `GATE_STEPS` 를 끝까지 돌고 성공 한 줄·실패 전문, 실패는 목록으로 모아 `✗ 게이트 실패` 한 줄로 보고. 소스 파일 크기 `SRC_SOFT`/`SRC_HARD`. 로컬 커밋 훅·CI·손 실행이 모두 이걸 부른다 |
 | `session-cost.py` · `session-rereads.py` | 읽기 전용. 세션 기록에서 실제 토큰 비용·재독분을 잰다 |
-| `self-check.sh` | 읽기 전용 자가 진단. exit 1 = 강제가 죽었다(가드 훅·`.claude/settings.json` 배선 포함), 0 = 사람 몫만 남았다. `CI=true` 면 커밋 안 되는 훅을 건너뛴다. 가드가 아니다 |
-| `templates/github-ci.yml` | GitHub Actions CI 템플릿 → `.github/workflows/ci.yml`. `check.sh`·`check-docs-budget.sh`·`self-check.sh` 세 단계 |
+| `self-check.sh` | 읽기 전용 자가 진단. exit 1 = 강제가 죽었다(가드 훅·`.claude/settings.json` 배선 포함), 0 = 사람 몫만 남았다. `CI=true`/`CI=1` 일 때만 커밋 안 되는 훅을 건너뛴다(`CI=false`·`CI=0` 은 로컬 검사). 가드가 아니다 |
+| `templates/github-ci.yml` | GitHub Actions CI 템플릿 → `.github/workflows/ci.yml`. `check.sh`(예산 가드 포함)·`self-check.sh` 두 스텝, `concurrency`·`timeout-minutes: 15` |
 | `tools-toggle.py` | 안 쓰는 스킬·MCP·플러그인을 개인 설정에서 끄고 켠다 (`reference/lean-sessions.md`) |
 | `install-hooks.sh` | `.git/hooks/pre-commit` 설치. 남의 훅은 덮지 않는다(exit 2 → 사용자에게 전달). 추가 검사는 `scripts/pre-commit.d/*.sh` |
 

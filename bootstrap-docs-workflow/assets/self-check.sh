@@ -20,8 +20,10 @@
 # 종료코드: 0 = 집행이 살아 있다, 1 = **설치됐다고 믿는데 집행되지 않는 것**이 있다.
 #           (상한 soft 초과·비용 경고는 1 로 만들지 않는다 — 그건 「고칠 것」이고 「고장」이 아니다)
 #
-# CI 모드: `CI=true`(GitHub Actions 등)이면 **커밋되지 않아 클린 체크아웃에 없는 것**
+# CI 모드: `CI=true` 또는 `CI=1`(GitHub Actions 등)이면 **커밋되지 않아 클린 체크아웃에 없는 것**
 #   (`.git/hooks/pre-commit` · 훅 실행 로그)은 「집행 고장」으로 세지 않고 건너뛴 사실을 적는다.
+#   `CI=false`·`CI=0`·빈 값은 CI 모드가 **아니다** — 값이 있다는 것만으로 켜면 로컬 설정 하나로
+#   훅 검사가 통째로 건너뛰어진다.
 #   반대로 커밋되는 배선(`.claude/settings.json` 의 훅 세 개)은 CI 에서도 그대로 검사한다.
 #
 # 이식성: bash 3.2 · BSD 도구. mapfile/declare -A 금지(check-docs-budget.sh 와 같은 이유).
@@ -42,7 +44,7 @@ CONF="$ROOT/scripts/docs-budget.conf"
 
 PY=$(command -v python3 || true)
 CI_MODE=0
-[ -n "${CI:-}" ] && CI_MODE=1
+case "${CI:-}" in true|1) CI_MODE=1 ;; esac
 broken=0            # 「집행되지 않는 것」 — 이것만 종료코드 1 로 만든다
 todo=""             # 사람이 고칠 것 (종료코드에는 영향 없음)
 note() { todo="${todo}  · $1

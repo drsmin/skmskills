@@ -43,9 +43,9 @@ ln -sfn ~/.claude/skills/global/CLAUDE.md ~/.claude/CLAUDE.md
   세션 시작은 막아도 결정을 고칠 때마다 파일 전체가 읽힌다(결정 하나 1.3k자 vs 파일 47k자). 가드·브리핑은
   `docs/decisions/` 가 있으면 알아서 split 으로 돌고, 기존 저장소는 `assets/split-decisions.sh` 로 옮긴다.
   회전(session-log 월별 아카이브 · 끝난 todo Phase)은 `assets/rotate-docs.sh` 가 한다 — 전후 내용이 같을 때만 쓴다.
-  세션 *안* 비용(정책 §7): `assets/check.sh` 는 게이트를 성공 한 줄·실패 전문으로 돌리고 소스 파일 크기(800 경고·1,500 실패)를 잰다,
+  세션 *안* 비용(정책 §7): `assets/check.sh` 는 게이트를 모든 단계 끝까지 돌고 성공 한 줄·실패 전문·실패 목록 한 줄로 보고하며 소스 파일 크기(800 경고·1,500 실패)를 잰다,
   `assets/session-cost.py` 는 세션 기록에서 시작·최대 토큰과 대화를 키운 출력을 뽑는다. 안 쓰는 스킬·MCP·플러그인은 `assets/tools-toggle.py` 로 개인 설정에서 끄고 켠다(`reference/lean-sessions.md`).
-  커밋 훅(`TEST_CMD`)과 GitHub Actions 템플릿(`assets/templates/github-ci.yml`)은 같은 전체 게이트 `bash scripts/check.sh` 를 돌리고, `self-check.sh` 가 훅 배선·집행을 진단한다(CI 에서는 `CI=true` 로 클론에 없는 `.git/hooks`·로그를 건너뛴다).
+  커밋 훅(`TEST_CMD`)과 GitHub Actions 템플릿(`assets/templates/github-ci.yml`, `cp -n` 설치·`concurrency`·15분 타임아웃)은 같은 전체 게이트 `bash scripts/check.sh`(예산 가드 포함)를 돌리고, `self-check.sh` 가 훅 배선·집행을 진단한다(CI 에서는 `CI=true`/`CI=1` 일 때만 클론에 없는 `.git/hooks`·로그를 건너뛴다).
   SKILL.md 는 새 프로젝트 설치 경로만 담고, 스크립트 상세·검증 주입·기존 프로젝트 도입·개인 설정은 `reference/` 에서 필요할 때만 읽는다.
 
 - **context-budget-audit** — 위의 반대쪽. **이미 깔린** 문서 규율이 실제로 O(1) 인지 재고

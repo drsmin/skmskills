@@ -49,7 +49,8 @@
 # BRIEF_COMPACT_SOFT=8000; BRIEF_COMPACT_HARD=9500
 # CURTASK_CHARS_SOFT=3200; CURTASK_CHARS_HARD=4200
 
-# ── 게이트 (scripts/check.sh) — 한 줄에 `이름|명령`. 성공은 한 줄, 실패만 전문 (정책 §7)
+# ── 게이트 (scripts/check.sh) — 한 줄에 `이름|명령`. 모든 단계를 끝까지 돌고 성공은 한 줄, 실패만 전문 (정책 §7)
+#    실패한 단계는 마지막 줄에 모아 보고한다 — `✗ 게이트 실패 (Ns) — N단계 실패: 이름…` (exit 1)
 #    **이 목록이 전체 게이트의 단일 정의다** — 로컬 커밋 훅(pre-commit-test.sh 의 TEST_CMD)과
 #    GitHub Actions(.github/workflows/ci.yml)이 모두 `bash scripts/check.sh` 를 부른다.
 #    예산 가드(`docs|bash scripts/check-docs-budget.sh`)를 빼지 않는다 — CI 에서도 같은 판정을 받는다.
