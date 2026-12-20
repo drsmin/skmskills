@@ -242,6 +242,16 @@ bad()  { printf '%s HARD %s %s\n' "$RED" "$OFF" "$1"; ACTIONS+=("${RED}[HARD]${O
 meh()  { printf '%s soft %s %s\n' "$YEL" "$OFF" "$1"; ACTIONS+=("${YEL}[soft]${OFF} $2"); warn=1; }
 good() { printf '%s  ok  %s %s\n' "$GRN" "$OFF" "$1"; }
 
+# §B-5 경로 예외 — git 이 무시하는 경로라도 **상위 디렉터리가 실제로 있을 때만** 런타임 경로로
+#   인정한다. `git check-ignore` 는 없는 경로에도 패턴을 맞춘다: 무시된 디렉터리(`.next/`) 아래
+#   오타(`web-app/.next/없는파일.js`)까지 무시로 돌려주기 때문이다. 런타임 파일은 앱을 한 번
+#   돌리면 그 디렉터리가 생긴다 — 안 생겼으면 문서의 경로가 틀린 것이다.
+_ignored_runtime() { # $1 = 경로. 상위 디렉터리가 실재하고 git 이 무시할 때만 0
+  _ird=$(dirname "$1")
+  [ -d "$_ird" ] || return 1
+  git check-ignore -q -- "$1" 2>/dev/null
+}
+
 printf '%s컨텍스트 예산 점검%s  %s(정책: docs/context-budget.md)%s\n\n' "$BLD" "$OFF" "$DIM" "$OFF"
 printf '%s§A 파일 크기·개수%s  %s(여유는 다음 문턱까지 — 통과면 권고선, 넘겼으면 한계)%s\n' \
   "$BLD" "$OFF" "$DIM" "$OFF"
@@ -646,13 +656,19 @@ if [ -f CLAUDE.md ]; then
   #     프로젝트가 쓰는 표기는 conf 로 맞춘다(스크립트를 고치면 다음 갱신에 되돌아간다):
   #       PATH_IGNORE — 경로가 아닌 것(URL 주소·모듈 지정자·외부 저장소 폴더)을 거르는 ERE
   #       PATH_ROOTS  — 축약 표기를 해석할 접두 목록(예: `foo/bar.ts` → src/lib/foo/bar.ts)
+  #     **`.gitignore` 된 런타임 파일(`*.pid`·로그 등)은 클린 체크아웃·CI 에 없다** — 그걸
+  #     「없는 경로」로 오판하면 멀쩡한 저장소가 체크아웃마다 HARD 로 막힌다. git 이 무시하는
+  #     경로(추적하지 않는 경로)는 있어야 할 파일이 아니므로 검사에서 빼되, **상위 디렉터리가
+  #     실제로 있을 때만** 인정한다(`_ignored_runtime` — 무시 디렉터리 아래 오타까지 통과시키면
+  #     허브가 조용히 거짓말한다). 몇 건을 뺐는지 출력에 적는다(말없이 건너뛰지 않는다).
+  #     추적 중인 파일은 check-ignore 가 1 을 돌려 주므로 — 사라진 추적 파일은 여전히 HARD 다.
   path_refs=$(
     grep -oE '`[^`]+`' CLAUDE.md | tr -d '`' | tr ' ' '\n' |
       sed 's/[),.:;]*$//' | grep '/' |
       grep -vE '^~|://|\*|<|>|YYYY|NNN|\{|^/[A-Za-z][A-Za-z0-9:_-]*$' | sort -u
   )
   [ -n "${PATH_IGNORE:-}" ] && path_refs=$(printf '%s\n' "$path_refs" | grep -vE "$PATH_IGNORE")
-  path_n=0; missing_paths=
+  path_n=0; missing_paths=; ignored_n=0; ignored_paths=
   while IFS= read -r ref; do
     [ -n "$ref" ] || continue
     path_n=$((path_n + 1))
@@ -662,13 +678,31 @@ if [ -f CLAUDE.md ]; then
     for root in ${PATH_ROOTS:-}; do
       [ -e "$root$ref" ] && { hit=1; break; }
     done
-    ((hit)) || missing_paths="$missing_paths $ref"
+    [ "$hit" = 1 ] && continue
+    #     git 이 무시하는 경로인가 — 접두를 붙인 표기도 함께 본다. `--` 로 옵션 해석을 끊는다.
+    #     상위 디렉터리가 실재할 때만 인정한다(_ignored_runtime).
+    ignored=0
+    if _ignored_runtime "$ref"; then
+      ignored=1
+    else
+      for root in ${PATH_ROOTS:-}; do
+        if _ignored_runtime "$root$ref"; then ignored=1; break; fi
+      done
+    fi
+    if [ "$ignored" = 1 ]; then
+      ignored_n=$((ignored_n + 1)); ignored_paths="$ignored_paths $ref"; continue
+    fi
+    missing_paths="$missing_paths $ref"
   done < <(printf '%s\n' "$path_refs")
   if [ -n "$missing_paths" ]; then
     bad "  존재하지 않는 경로:$missing_paths" \
         "옮겼거나 지웠다면 CLAUDE.md 도 고친다 (또는 해당 디렉터리를 만든다)"
   else
-    good "  백틱 경로 ${path_n}건 전부 존재"
+    if [ "$ignored_n" -gt 0 ]; then
+      good "  백틱 경로 ${path_n}건 전부 존재 ${DIM}(.gitignore 런타임 경로 ${ignored_n}건 — 체크아웃에 없을 수 있음:$ignored_paths)${OFF}"
+    else
+      good "  백틱 경로 ${path_n}건 전부 존재"
+    fi
   fi
 
   # B-6 D-번호가 decisions.md 에 정의돼 있는가

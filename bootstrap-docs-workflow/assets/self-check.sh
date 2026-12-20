@@ -20,6 +20,12 @@
 # 종료코드: 0 = 집행이 살아 있다, 1 = **설치됐다고 믿는데 집행되지 않는 것**이 있다.
 #           (상한 soft 초과·비용 경고는 1 로 만들지 않는다 — 그건 「고칠 것」이고 「고장」이 아니다)
 #
+# CI 모드: `CI=true` 또는 `CI=1`(GitHub Actions 등)이면 **커밋되지 않아 클린 체크아웃에 없는 것**
+#   (`.git/hooks/pre-commit` · 훅 실행 로그)은 「집행 고장」으로 세지 않고 건너뛴 사실을 적는다.
+#   `CI=false`·`CI=0`·빈 값은 CI 모드가 **아니다** — 값이 있다는 것만으로 켜면 로컬 설정 하나로
+#   훅 검사가 통째로 건너뛰어진다.
+#   반대로 커밋되는 배선(`.claude/settings.json` 의 훅 세 개)은 CI 에서도 그대로 검사한다.
+#
 # 이식성: bash 3.2 · BSD 도구. mapfile/declare -A 금지(check-docs-budget.sh 와 같은 이유).
 #   ⚠️ `printf | grep -q` 로 쓰지 말 것 — pipefail + 64KB 초과 출력이면 printf 가 SIGPIPE 로
 #   죽어 **판정이 조용히 뒤집힌다**. here-string(`<<<`)을 쓴다.
@@ -37,6 +43,8 @@ CONF="$ROOT/scripts/docs-budget.conf"
 [ -f "$CONF" ] && . "$CONF"
 
 PY=$(command -v python3 || true)
+CI_MODE=0
+case "${CI:-}" in true|1) CI_MODE=1 ;; esac
 broken=0            # 「집행되지 않는 것」 — 이것만 종료코드 1 로 만든다
 todo=""             # 사람이 고칠 것 (종료코드에는 영향 없음)
 note() { todo="${todo}  · $1
@@ -64,7 +72,10 @@ echo
 # 교재 3-5 의 함정 넷 중 **「출력 없음을 통과로 받아들인다」** 를 막는 절이다.
 # 가드 파일이 있는 것과 커밋이 실제로 막히는 것은 다르다 — 그 차이를 여기서 본다.
 echo "② 집행 — 실제로 막히는가 (파일이 있는 것과 다르다)"
-if [ -f .git/hooks/pre-commit ] && grep -q 'check-docs-budget' .git/hooks/pre-commit 2>/dev/null; then
+if [ "$CI_MODE" = 1 ]; then
+  # .git/hooks 는 커밋되지 않는다 — 클린 체크아웃·CI 에 없는 게 정상이다.
+  printf '  --   .git/hooks/pre-commit 은 CI 체크아웃에 없다(커밋 안 됨) — 로컬에서 bash scripts/install-hooks.sh\n'
+elif [ -f .git/hooks/pre-commit ] && grep -q 'check-docs-budget' .git/hooks/pre-commit 2>/dev/null; then
   printf '  ok   .git/hooks/pre-commit 에 예산 가드가 붙어 있다\n'
 else
   printf '  ✗    .git/hooks/pre-commit 에 예산 가드가 없다 — bash scripts/install-hooks.sh\n'
@@ -77,20 +88,56 @@ else
   printf '  note BUDGET_MODE=%s — 판정만 찍고 **막지 않는다**(도입 모드)\n' "$mode"
   note "BUDGET_MODE 를 block 으로 올린다 — hard 위반을 0 으로 만든 뒤에"
 fi
-# 커밋 전 테스트 훅은 `.claude/settings.json` 에 붙는다(.git/hooks 가 아니다).
-if [ -f .claude/settings.json ] && grep -q 'pre-commit-test' .claude/settings.json 2>/dev/null; then
+# `.claude/settings.json` — 커밋되는 훅 배선. 스킬이 심는 훅 셋이 **다** 붙어 있는지 본다.
+# 스크립트가 있는데 배선이 빠지면 「설치됐다고 믿는데 안 도는」 상태다(출력 없음이 통과처럼 보인다).
+settings=.claude/settings.json
+hooks_present=0
+for h in session-start-brief.sh pre-commit-test.sh pre-read-size.sh; do
+  [ -f "scripts/hooks/$h" ] && hooks_present=1
+done
+settings_ok=1   # 이 파일이 있어 훅 배선을 신뢰할 수 있는가 (로그 검사 전제)
+if [ -f "$settings" ]; then
+  json_ok=1
+  if [ -n "$PY" ]; then
+    "$PY" -I -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$settings" >/dev/null 2>&1 || json_ok=0
+  fi
+  if [ "$json_ok" = 0 ]; then
+    printf '  ✗    %s 이 유효한 JSON 이 아니다 — 훅이 하나도 로드되지 않는다\n' "$settings"
+    broken=$((broken + 1)); settings_ok=0
+  elif [ "$hooks_present" = 1 ]; then
+    wired_all=1
+    for h in session-start-brief.sh pre-commit-test.sh pre-read-size.sh; do
+      [ -f "scripts/hooks/$h" ] || continue
+      if grep -q "$h" "$settings" 2>/dev/null; then
+        printf '  ok   %s 훅 배선: %s\n' "$settings" "$h"
+      else
+        printf '  ✗    %s 에 %s 배선이 없다 — scripts/hooks/%s 가 안 돈다\n' "$settings" "$h" "$h"
+        broken=$((broken + 1)); wired_all=0
+      fi
+    done
+    [ "$wired_all" = 1 ] || settings_ok=0
+  else
+    printf '  note scripts/hooks/*.sh 가 없다 — 배선할 훅이 없는 설치다\n'
+    settings_ok=0
+  fi
+elif [ "$hooks_present" = 1 ]; then
+  printf '  ✗    %s 이 없다 — scripts/hooks/*.sh 를 심었는데 훅 배선이 없다(SKILL.md §3 의 JSON)\n' "$settings"
+  broken=$((broken + 1)); settings_ok=0
+else
+  printf '  note %s 이 없고 훅(scripts/hooks/)도 심지 않았다\n' "$settings"
+  settings_ok=0
+fi
+# 커밋 전 훅은 실제로 돈 흔적이 있어야 한다 — 로컬 세션에서만 볼 수 있는 증거다(CI 엔 없다).
+if [ "$CI_MODE" = 0 ] && [ "$settings_ok" = 1 ]; then
   log=.git/pre-commit-test.log
   if [ -s "$log" ]; then
-    printf '  ok   커밋 전 테스트 훅 — 마지막 기록: %s\n' "$(tail -1 "$log" | cut -c1-72)"
+    printf '  ok   커밋 전 훅 실행 기록 — 마지막: %s\n' "$(tail -1 "$log" | cut -c1-72)"
   else
     # ⚠️ 이것이 교재가 경고하는 **조용한 통과**다 — 설정은 있는데 실행 경로가 없었다.
     printf '  ✗    훅 설정은 있는데 %s 가 비었다 — 한 번도 돈 증거가 없다\n' "$log"
-    printf '       (/hooks 를 한 번 열거나 세션을 다시 시작한다. 그때까지는 yarn test 를 손으로)\n'
+    printf '       (/hooks 를 한 번 열거나 세션을 다시 시작한다. 그때까지는 bash scripts/check.sh 를 손으로)\n'
     broken=$((broken + 1))
   fi
-else
-  printf '  note 커밋 전 테스트 훅이 .claude/settings.json 에 없다\n'
-  note "커밋 전 테스트 훅을 붙인다 — 적어 둔 규칙은 지켜지지 않는다(교재 2-3)"
 fi
 echo
 

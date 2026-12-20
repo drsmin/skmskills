@@ -49,7 +49,11 @@
 # BRIEF_COMPACT_SOFT=8000; BRIEF_COMPACT_HARD=9500
 # CURTASK_CHARS_SOFT=3200; CURTASK_CHARS_HARD=4200
 
-# ── 게이트 (scripts/check.sh) — 한 줄에 `이름|명령`. 성공은 한 줄, 실패만 전문 (정책 §7)
+# ── 게이트 (scripts/check.sh) — 한 줄에 `이름|명령`. 모든 단계를 끝까지 돌고 성공은 한 줄, 실패만 전문 (정책 §7)
+#    실패한 단계는 마지막 줄에 모아 보고한다 — `✗ 게이트 실패 (Ns) — N단계 실패: 이름…` (exit 1)
+#    **이 목록이 전체 게이트의 단일 정의다** — 로컬 커밋 훅(pre-commit-test.sh 의 TEST_CMD)과
+#    GitHub Actions(.github/workflows/ci.yml)이 모두 `bash scripts/check.sh` 를 부른다.
+#    예산 가드(`docs|bash scripts/check-docs-budget.sh`)를 빼지 않는다 — CI 에서도 같은 판정을 받는다.
 #    `pnpm -s` 처럼 출력을 지우는 플래그는 쓰지 않는다 — 실패 원인까지 사라진다.
 # GATE_STEPS='typecheck|pnpm typecheck
 # lint|pnpm lint
@@ -70,8 +74,11 @@
 # READ_TEXT_SOFT=60000
 # READ_IGNORE=''
 
-# ── 훅이 쓰는 테스트 러너 (scripts/hooks/pre-commit-test.sh)
+# ── 커밋 전 게이트 (훅 scripts/hooks/pre-commit-test.sh)
 #    ⚠️ 훅 스크립트는 이 스킬에서 **복사**한 것이라 러너·PATH 를 거기 박으면 다음 갱신에 사라진다.
+#    TEST_CMD 는 부분 테스트(`yarn test` 등)가 아니라 **전체 게이트** `bash scripts/check.sh` 다 —
+#    부분 테스트만 걸면 typecheck·lint·예산 가드가 커밋 경로에서 빠지고, GATE_STEPS 에 추가한
+#    단계가 커밋에서 안 돈다. check.sh 의 GATE_STEPS 를 고치면 로컬 훅·CI 가 같이 따라온다.
 #    TEST_PATH 는 저장소 기준 상대 경로 — 시스템에 node 가 없는 환경(conda 등)에서만 쓴다.
-# TEST_CMD='yarn test'
+# TEST_CMD='bash scripts/check.sh'
 # TEST_PATH=''

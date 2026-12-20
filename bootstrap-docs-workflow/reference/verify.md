@@ -39,6 +39,25 @@ Also worth injecting: a 300-char line, a `docs/` path that doesn't exist, a `D-9
 `claude-md-sections.txt` whose entries are all commented out (that last one must fail as
 "파싱 0건", not pass silently).
 
+**And a gitignored runtime path** — a clean checkout or CI will not have it, so it must not be
+reported as missing; an unignored missing path must still block. The exemption only applies when
+the parent directory exists — an ignored directory pattern also matches nonexistent paths, and a
+typo under it (`web-app/.next/없는파일.js`) must not pass silently:
+
+```bash
+mkdir -p runtime && printf 'runtime/\n' >> .gitignore   # 무시 디렉터리가 실재해야 런타임 경로로 인정
+cp CLAUDE.md /tmp/hub.bak
+sed -i 's|`docs/recovery.md`|`docs/recovery.md` `runtime/app.pid`|' CLAUDE.md
+bash scripts/check-docs-budget.sh; echo "expect 0, got $?"   # 상위 runtime 실재 + .gitignore 무시 — 통과(제외로 표시)
+sed -i 's|`runtime/app.pid`|`runtime/never-created.pid`|' CLAUDE.md
+bash scripts/check-docs-budget.sh; echo "expect 0, got $?"   # 같은 무시 디렉터리 안 — 여전히 제외
+sed -i 's|`runtime/never-created.pid`|`runtime/missing/app.pid`|' CLAUDE.md
+bash scripts/check-docs-budget.sh; echo "expect 1, got $?"   # 상위 runtime/missing 이 없다 — HARD(오타 차단)
+sed -i 's|`runtime/missing/app.pid`|`unignored/missing.pid`|' CLAUDE.md
+bash scripts/check-docs-budget.sh; echo "expect 1, got $?"   # 무시 안 된 없는 경로 — HARD
+cp /tmp/hub.bak CLAUDE.md; git checkout .gitignore; rm -rf runtime
+```
+
 **And the reading-protocol checks specifically** — these are the ones that protect the first line
 of defence, so a silent pass here is the most expensive kind:
 
@@ -81,6 +100,70 @@ chmod +x scripts/session-brief.sh
 
 If `docs/decisions.md` has no index table, the script hard-fails by design (both layouts) — that table is what the
 session-start protocol reads, so its absence breaks the whole scheme.
+
+**And the enforcement wiring (self-check)** — a hook script existing is not the same as it running:
+
+```bash
+bash scripts/self-check.sh; echo "expect 0, got $?"           # 설치·배선·상한 (로컬 훅이 한 번 돈 뒤 — 로그가 비면 exit 1)
+python3 -m json.tool .claude/settings.json >/dev/null         # 훅 배선 JSON 이 유효한가
+CI=true bash scripts/self-check.sh; echo "expect 0, got $?"   # CI 모드 — .git/hooks 없는 클린 체크아웃
+CI=1 bash scripts/self-check.sh; echo "expect 0, got $?"      # CI=1 도 CI 모드
+CI=false bash scripts/self-check.sh; echo "expect 1, got $?"  # CI=false 는 로컬 모드 — 훅이 없으면 exit 1
+CI=0 bash scripts/self-check.sh; echo "expect 1, got $?"      # CI=0 도 로컬 모드
+
+cp .claude/settings.json /tmp/settings.bak
+sed -i 's/pre-read-size.sh/unwired-hook/' .claude/settings.json  # 훅 하나를 빼 본다
+bash scripts/self-check.sh; echo "expect 1, got $?"
+cp /tmp/settings.bak .claude/settings.json
+bash scripts/self-check.sh; echo "expect 0, got $?"
+```
+
+If `scripts/hooks/` is installed, self-check must name each missing wiring (not just
+`pre-commit-test`), and a `.claude/settings.json` that is not valid JSON must exit 1.
+
+**And the gate's failure collection (`check.sh`)** — it must not stop at the first failing step:
+
+```bash
+# conf 의 GATE_STEPS 에 일부러 실패하는 두 단계를 넣고 돌린다 (원래 conf 는 백업)
+cp scripts/docs-budget.conf /tmp/conf.bak
+cat >> scripts/docs-budget.conf <<'EOF'
+GATE_STEPS='fail-one|bash -c "echo one-cause >&2; exit 1"
+fail-two|bash -c "echo two-cause >&2; exit 3"
+ok|true'
+EOF
+out=$(bash scripts/check.sh); rc=$?
+echo "expect 1, got $rc"; printf '%s\n' "$out" | grep -E 'one-cause|two-cause|✗ 게이트 실패 .* 2단계 실패: fail-one fail-two'
+cp /tmp/conf.bak scripts/docs-budget.conf
+```
+
+**And the commit hook's failure message (`pre-commit-test.sh`)** — the gate runs every step, so the
+deny reason must keep every failing step's cause instead of only the last 30 lines. For `check.sh`
+output it lifts the `✗ 게이트 실패` summary line first, then a head + tail per failing step (25 tail
+lines each when several fail, 40 when one, 10 for a source-size block); any other runner's output
+gets a plain 60-line tail:
+
+```bash
+# 훅은 node 가 있어야 JSON 을 낸다(없으면 stderr 로 사유를 내고 exit 2). git commit 을 담은 훅 JSON 을 표준입력으로 준다.
+cp scripts/docs-budget.conf /tmp/conf.bak
+cat >> scripts/docs-budget.conf <<'EOF'
+GATE_STEPS='fail-one|bash -c "seq 1 60; echo one-cause >&2; exit 1"
+fail-two|bash -c "echo two-cause >&2; exit 1"
+ok|true'
+EOF
+payload='{"tool_input":{"command":"git commit -m hook-check"}}'
+printf '%s' "$payload" | bash scripts/hooks/pre-commit-test.sh |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["hookSpecificOutput"]["permissionDecisionReason"])' |
+  grep -E '게이트 실패|fail-one 실패|fail-two 실패|one-cause|two-cause|줄 생략'
+# expect: 요약 줄(fail-one fail-two) + fail-one 머리(…줄 생략)와 꼬리(one-cause) + fail-two 머리와 원인(two-cause)
+
+cat >> scripts/docs-budget.conf <<'EOF'
+TEST_CMD='bash -c "seq 1 100; exit 1"'
+EOF
+printf '%s' "$payload" | bash scripts/hooks/pre-commit-test.sh |
+  python3 -c 'import json,sys; r=json.load(sys.stdin)["hookSpecificOutput"]["permissionDecisionReason"]; b=r.split("\n\n",1)[1].splitlines(); print(len(b), b[0], b[-1])'
+# expect: 60 41 100 — check.sh 형식이 아닌 러너는 꼬리 60줄
+cp /tmp/conf.bak scripts/docs-budget.conf
+```
 
 Finally, run `bash scripts/session-brief.sh` and read the output. It should be a few thousand
 characters, end at the index table (no decision bodies, at most `DEC_ROWS` index rows), and print

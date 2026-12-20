@@ -12,7 +12,7 @@
 #
 # 사용: bash scripts/check.sh            (전부 보려면 CHECK_VERBOSE=1)
 # 설정: scripts/docs-budget.conf 의 GATE_STEPS · SRC_* (스크립트를 갈아 끼워도 남는다)
-# 종료코드: 0 = 전부 통과, 1 = 실패 (실패한 단계에서 멈춘다), 2 = GATE_STEPS 없음
+# 종료코드: 0 = 전부 통과, 1 = 하나 이상 실패 (모든 단계를 끝까지 돌고 실패 목록을 모아 보고한다), 2 = GATE_STEPS 없음
 #
 # 이식성: bash 3.2 · BSD 도구에서도 돌아야 한다. `date +%N` 은 BSD 에 없어 `$SECONDS` 를 쓴다.
 #   **`pnpm -s`/`npm -s` 를 단계 명령에 쓰지 않는다** — 하위 패키지 출력까지 지워 실패 원인이 사라진다.
@@ -20,7 +20,8 @@ set -uo pipefail
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || ROOT=$(pwd)
 cd "$ROOT" || exit 1
 
-# 단계: 한 줄에 `이름|명령`. 위에서부터 돌고 처음 실패에서 멈춘다.
+# 단계: 한 줄에 `이름|명령`. 위에서부터 모두 돌고 실패는 모아서 보고한다 — 첫 실패에서 멈추면
+#       뒤 단계(test·docs)의 오류가 가려진다.
 GATE_STEPS=""
 # 성공 줄에 붙일 요약 — 출력에서 이 정규식에 맞는 조각을 모은다(테스트 개수 등).
 GATE_SUMMARY_RE='Tests +[0-9]+ passed( \([0-9]+\))?|[0-9]+ passed in [0-9.]+s'  # vitest·jest | pytest
@@ -40,6 +41,8 @@ if [ -z "$GATE_STEPS" ]; then
 fi
 
 total=0
+failed_names=""          # 실패한 단계 이름 — 공백으로 이어 끝에 한 줄로 보고한다
+failed_count=0
 while IFS='|' read -r name cmd; do
   case "$name" in '' | \#*) continue ;; esac
   st=$SECONDS
@@ -49,7 +52,9 @@ while IFS='|' read -r name cmd; do
   total=$((total + dt))
   if [ "$rc" -ne 0 ]; then
     printf '✗ %s 실패 (%ds) — 출력 전문:\n%s\n' "$name" "$dt" "$out"
-    exit 1
+    failed_names="${failed_names}${failed_names:+ }$name"
+    failed_count=$((failed_count + 1))
+    continue
   fi
   note=$(printf '%s\n' "$out" | grep -oE "$GATE_SUMMARY_RE" | sed -E 's/^Tests +//' | paste -s -d '+' - 2>/dev/null)
   # ⚠️ `printf | grep -q` 로 되돌리지 말 것 — pipefail + 출력 64KB 초과 + 일치가 앞쪽이면 grep 이
@@ -72,10 +77,16 @@ if [ "$SRC_SOFT" -gt 0 ]; then
     [ "$SRC_HARD" -gt 0 ] && over=$(printf '%s\n' "$big" | awk -v h="$SRC_HARD" '$1 > h')
     if [ -n "$over" ]; then
       printf '✗ 소스 파일 %d줄 초과 — 나눈 뒤 커밋한다:\n%s\n' "$SRC_HARD" "$over"
-      exit 1
+      failed_names="${failed_names}${failed_names:+ }src-size"
+      failed_count=$((failed_count + 1))
+    else
+      printf '⚠ 소스 파일 %d줄 초과 (손댈 때 나눈다):\n%s\n' "$SRC_SOFT" "$big"
     fi
-    printf '⚠ 소스 파일 %d줄 초과 (손댈 때 나눈다):\n%s\n' "$SRC_SOFT" "$big"
   fi
 fi
 
+if [ "$failed_count" -gt 0 ]; then
+  printf '✗ 게이트 실패 (%ds) — %d단계 실패: %s\n' "$total" "$failed_count" "$failed_names"
+  exit 1
+fi
 printf '✓ 게이트 통과 (%ds)\n' "$total"
