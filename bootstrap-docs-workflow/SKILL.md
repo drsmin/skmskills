@@ -192,6 +192,8 @@ mkdir -p scripts/hooks docs/decisions                             # 새 저장�
 cp "<skill base dir>/assets/hooks/pre-commit-test.sh" scripts/hooks/   # 커밋 전 테스트 강제 (§7)
 cp "<skill base dir>/assets/hooks/pre-read-size.sh"   scripts/hooks/   # 큰 파일 Read 차단 (§7)
 cp "<skill base dir>/assets/hooks/session-start-brief.sh" scripts/hooks/  # 브리핑 자동 주입 (§1)
+mkdir -p .github/workflows                                       # CI — PR 마다 같은 게이트
+cp "<skill base dir>/assets/templates/github-ci.yml" .github/workflows/ci.yml
 chmod +x scripts/*.sh scripts/hooks/*.sh
 bash scripts/install-hooks.sh
 ```
@@ -211,6 +213,12 @@ bash scripts/install-hooks.sh
 }}
 ```
 
+**`.claude/settings.json` 은 있으면 훅 키를 병합한다 — 덮어쓰지 않는다.** 유효한 JSON 인지
+확인하고(`python3 -m json.tool .claude/settings.json`) 세 훅 배선이 다 들어갔는지
+`bash scripts/self-check.sh` 로 본다(배선이 빠지거나 JSON 이 깨지면 exit 1). `TEST_CMD` 는
+부분 테스트(`yarn test` 등)가 아니라 **전체 게이트** `bash scripts/check.sh` 가 기본이다 —
+테스트만 걸면 typecheck·lint·예산 가드가 커밋 경로에서 빠진다.
+
 **왜 `SessionStart` 가 필요한가**: 「브리핑 한 번이 세션 시작 읽기의 전부다」라고 적어 둔 **뒤에도**
 읽는 쪽이 `head -120` 으로 잘랐다 — 어느 저장소 실측에서 **10세션 중 2세션이 네 조각 중 셋을 아예
 못 봤다**. 부르는 명령이면 자를 수 있고, 주입이면 자를 자리가 없다. 훅은 `--compact` 판을 넣는다.
@@ -227,6 +235,16 @@ bash scripts/install-hooks.sh
 .git/pre-commit-test.log` 로 본다 — ⚠️ **커밋에 걸린 시간으로 판단하지 말 것**(훅은 도구 호출
 **전에** 돈다). ⚠️ **「훅이 JSON 을 냈다」를 「주입됐다」로 읽지 말 것** — 주입은 다음 세션에서 본다.
 
+### CI — 같은 게이트를 GitHub Actions 에서도 돌린다
+
+`.github/workflows/ci.yml` 템플릿(`assets/templates/github-ci.yml`)을 심는다. 세 단계다:
+`bash scripts/check.sh`(전체 게이트) · `bash scripts/check-docs-budget.sh`(하드 차단은 가드가
+한다 — `self-check.sh` 는 **진단이라 hard 를 exit 1 로 만들지 않는다**) · `bash
+scripts/self-check.sh`(집행·훅 배선 진단). `self-check.sh` 는 `CI=true` 면 `.git/hooks`·훅 실행
+로그처럼 **커밋되지 않아 클린 체크아웃에 없는 것**을 「집행 고장」으로 세지 않고 건너뛴 사실을
+적는다. 반대로 커밋되는 `.claude/settings.json` 배선은 CI 에서도 그대로 검사한다. 프로젝트
+러너(pnpm·python 등)의 설치 단계는 템플릿의 주석 처리한 setup 줄을 주석 해제해 채운다.
+
 스크립트마다 한 줄 — **고치거나 출력이 낯설면 `reference/scripts.md` 를 먼저 읽는다** (각 스크립트가
 지키는 것, 함정, 확인법이 거기 있다):
 
@@ -234,20 +252,23 @@ bash scripts/install-hooks.sh
 | --- | --- |
 | `session-brief.sh` | **1차 방어선.** 각 문서를 세션 시작 범위로 잘라 한 브리핑으로 출력. `CLAUDE.md` 는 파일 목록 대신 이 명령을 가리킨다 |
 | `check-docs-budget.sh` | §A 파일 크기·개수 캡, §B `CLAUDE.md` 구조 검사, 단위(항목당·결정당)와 브리핑 출력 크기까지. soft=경고, hard=차단 |
-| `docs-budget.conf.example` | 프로젝트별 값(캡·창·`BUDGET_MODE`·문서 형식)은 **여기에만** — 스크립트를 갈아도 남는다 |
+| `docs-budget.conf.example` | 프로젝트별 값(캡·창·`BUDGET_MODE`·문서 형식·`GATE_STEPS`·`TEST_CMD`)은 **여기에만** — 스크립트를 갈아도 남는다 |
 | `claude-md-sections.txt` | `CLAUDE.md` 허용 `##` 섹션 목록 — 섹션 스프롤 방지 |
 | `split-decisions.sh` | 한 파일 결정 기록 → `docs/decisions/<ID>.md` (기존 저장소용, `--dry-run` 먼저) |
 | `rotate-docs.sh` | session-log·끝난 todo Phase 를 `docs/archive/` 로 회전 (내용이 같을 때만 쓴다) |
-| `check.sh` | 게이트: 성공 한 줄·실패 전문. 소스 파일 크기 `SRC_SOFT`/`SRC_HARD` |
+| `check.sh` | 전체 게이트: `GATE_STEPS` 성공 한 줄·실패 전문. 소스 파일 크기 `SRC_SOFT`/`SRC_HARD`. 로컬 커밋 훅·CI·손 실행이 모두 이걸 부른다 |
 | `session-cost.py` · `session-rereads.py` | 읽기 전용. 세션 기록에서 실제 토큰 비용·재독분을 잰다 |
-| `self-check.sh` | 읽기 전용 자가 진단. exit 1 = 강제가 죽었다, 0 = 사람 몫만 남았다. 가드가 아니다 |
+| `self-check.sh` | 읽기 전용 자가 진단. exit 1 = 강제가 죽었다(가드 훅·`.claude/settings.json` 배선 포함), 0 = 사람 몫만 남았다. `CI=true` 면 커밋 안 되는 훅을 건너뛴다. 가드가 아니다 |
+| `templates/github-ci.yml` | GitHub Actions CI 템플릿 → `.github/workflows/ci.yml`. `check.sh`·`check-docs-budget.sh`·`self-check.sh` 세 단계 |
 | `tools-toggle.py` | 안 쓰는 스킬·MCP·플러그인을 개인 설정에서 끄고 켠다 (`reference/lean-sessions.md`) |
 | `install-hooks.sh` | `.git/hooks/pre-commit` 설치. 남의 훅은 덮지 않는다(exit 2 → 사용자에게 전달). 추가 검사는 `scripts/pre-commit.d/*.sh` |
 
 ### Then verify the guard actually fires
 
 **Non-negotiable.** Run every injection in **`reference/verify.md`** (§B 검사표 · 허브 · 읽기 프로토콜 ·
-split · 환경) and confirm each blocks, then revert. Finally run `bash scripts/session-brief.sh` and read
+split · 환경) and confirm each blocks, then revert. Then run `bash scripts/self-check.sh` and confirm
+exit 0 with all three hooks wired in `.claude/settings.json` — and `CI=true bash scripts/self-check.sh`
+(clean checkout, no `.git/hooks`) must also exit 0. Finally run `bash scripts/session-brief.sh` and read
 the output: a few thousand characters, ending at the index table, exactly one todo phase.
 
 ## 3b. Existing projects

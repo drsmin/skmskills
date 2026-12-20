@@ -185,8 +185,15 @@ grep 한 번이면 펼쳐진다 — 아카이브가 아니다(§5 는 그대로 
 ```bash
 bash scripts/session-brief.sh         # 세션 시작 — 읽는 양이 여기서 고정된다
 bash scripts/check-docs-budget.sh     # 캡 점검 (수동)
+bash scripts/check.sh                 # 전체 게이트 — 커밋 훅·CI 가 부르는 같은 명령
+bash scripts/self-check.sh            # 자가 진단 — 훅 배선이 실제로 살아 있는가 (exit 1 = 고장)
 bash scripts/install-hooks.sh         # pre-commit 훅 설치 (클론마다 1회)
 ```
+
+커밋 훅의 `TEST_CMD` 는 부분 테스트가 아니라 이 전체 게이트(`bash scripts/check.sh`)다.
+`.github/workflows/ci.yml` 은 같은 `check.sh` 와 `check-docs-budget.sh`, `CI=true` 의
+`self-check.sh` 를 돌린다 — 클론마다 다른 것은 CI 가 건너뛰고(건너뛴다고 적는다),
+커밋되는 `.claude/settings.json` 배선은 그대로 검사한다.
 
 훅은 hard 초과 시 커밋을 막고 soft 초과 시 경고만 한다. 급할 때 우회는 `git commit --no-verify`
 이지만, 우회했다면 그 세션 안에 회전을 처리한다. 미룰수록 회전 비용이 커진다.
@@ -202,7 +209,7 @@ bash scripts/install-hooks.sh         # pre-commit 훅 설치 (클론마다 1회
 | **세션 수명** — 긴 세션의 컴팩트가 재독을 만든다 | **재는 자 `python3 -I scripts/session-rereads.py`.** 고침은 **`/clear`** 다(아래) |
 | 게이트 출력이 커밋마다 쌓인다 | `scripts/check.sh` — 성공은 단계당 한 줄, 실패만 전문. 훅도 통과면 한 줄 |
 | 큰 파일을 통째로 읽는다 | **훅 `scripts/hooks/pre-read-size.sh`** 가 이미지는 막고 텍스트는 알린다 + `check.sh` 끝의 크기 검사 |
-| 커밋 전 테스트를 빠뜨린다 | **훅 `scripts/hooks/pre-commit-test.sh`** — 실패면 도구 호출을 거부한다 |
+| 커밋 전 테스트를 빠뜨린다 | **훅 `scripts/hooks/pre-commit-test.sh`** — 실패면 도구 호출을 거부한다. `TEST_CMD='bash scripts/check.sh'` 로 **전체 게이트**를 돌린다 |
 | 기본 부하(커넥터·플러그인·스킬 목록) | 개인 설정 `.claude/settings.local.json` 으로 안 쓰는 것을 끈다(아래) |
 | 긴 출력·넓은 탐색·스크린샷 | 습관(아래) |
 

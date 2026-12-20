@@ -1,0 +1,53 @@
+# GitHub Actions CI — bootstrap-docs-workflow 스킬이 설치.
+# 복사: cp "<skill base dir>/assets/templates/github-ci.yml" .github/workflows/ci.yml
+#
+# 로컬과 같은 판정을 PR 마다 받는다:
+#   1) bash scripts/check.sh          — 전체 게이트(GATE_STEPS: typecheck·lint·test·예산 가드)
+#   2) bash scripts/check-docs-budget.sh — 예산 가드(하드 차단). self-check.sh 는 **가드가 아니라
+#      진단**이라 hard 초과를 exit 1 로 만들지 않는다 — CI 의 차단은 이 두 줄이 한다.
+#   3) bash scripts/self-check.sh     — 집행 진단. CI=true 를 보고 .git/hooks(커밋 안 됨)는
+#      건너뛰고, 커밋되는 훅 배선(.claude/settings.json)과 상한을 그대로 검사한다.
+#
+# 프로젝트 러너(node·pnpm·python 등)에 맞게 아래 setup 단계의 주석을 풀어 채운다.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v4
+
+      # ── 프로젝트 러너의 의존성 설치 — 쓰는 것만 주석을 푼다 ─────────────────
+      # - uses: pnpm/action-setup@v4
+      #   with:
+      #     version: 9
+      # - uses: actions/setup-node@v4
+      #   with:
+      #     node-version: 20
+      #     cache: pnpm
+      # - run: pnpm install --frozen-lockfile
+      #
+      # - uses: actions/setup-python@v5
+      #   with:
+      #     python-version: "3.12"
+      # - run: pip install -r requirements.txt
+
+      - name: 전체 게이트
+        run: bash scripts/check.sh
+
+      - name: 컨텍스트 예산 가드
+        run: bash scripts/check-docs-budget.sh
+
+      - name: 자가 진단 (집행·훅 배선)
+        run: bash scripts/self-check.sh

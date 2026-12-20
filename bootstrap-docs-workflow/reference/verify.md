@@ -39,6 +39,19 @@ Also worth injecting: a 300-char line, a `docs/` path that doesn't exist, a `D-9
 `claude-md-sections.txt` whose entries are all commented out (that last one must fail as
 "파싱 0건", not pass silently).
 
+**And a gitignored runtime path** — a clean checkout or CI will not have it, so it must not be
+reported as missing; an unignored missing path must still block:
+
+```bash
+printf 'runtime/app.pid\n' >> .gitignore
+cp CLAUDE.md /tmp/hub.bak
+sed -i 's|`docs/recovery.md`|`docs/recovery.md` `runtime/app.pid`|' CLAUDE.md
+bash scripts/check-docs-budget.sh; echo "expect 0, got $?"   # .gitignore 런타임 경로 — 통과(제외로 표시)
+sed -i 's|`runtime/app.pid`|`runtime/never-created.pid`|' CLAUDE.md
+bash scripts/check-docs-budget.sh; echo "expect 1, got $?"   # 무시 안 된 없는 경로 — HARD
+cp /tmp/hub.bak CLAUDE.md; git checkout .gitignore
+```
+
 **And the reading-protocol checks specifically** — these are the ones that protect the first line
 of defence, so a silent pass here is the most expensive kind:
 
@@ -81,6 +94,23 @@ chmod +x scripts/session-brief.sh
 
 If `docs/decisions.md` has no index table, the script hard-fails by design (both layouts) — that table is what the
 session-start protocol reads, so its absence breaks the whole scheme.
+
+**And the enforcement wiring (self-check)** — a hook script existing is not the same as it running:
+
+```bash
+bash scripts/self-check.sh; echo "expect 0, got $?"           # 설치·배선·상한 (로컬 훅이 한 번 돈 뒤 — 로그가 비면 exit 1)
+python3 -m json.tool .claude/settings.json >/dev/null         # 훅 배선 JSON 이 유효한가
+CI=true bash scripts/self-check.sh; echo "expect 0, got $?"   # CI 모드 — .git/hooks 없는 클린 체크아웃
+
+cp .claude/settings.json /tmp/settings.bak
+sed -i 's/pre-read-size.sh/unwired-hook/' .claude/settings.json  # 훅 하나를 빼 본다
+bash scripts/self-check.sh; echo "expect 1, got $?"
+cp /tmp/settings.bak .claude/settings.json
+bash scripts/self-check.sh; echo "expect 0, got $?"
+```
+
+If `scripts/hooks/` is installed, self-check must name each missing wiring (not just
+`pre-commit-test`), and a `.claude/settings.json` that is not valid JSON must exit 1.
 
 Finally, run `bash scripts/session-brief.sh` and read the output. It should be a few thousand
 characters, end at the index table (no decision bodies, at most `DEC_ROWS` index rows), and print

@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 #
-# 커밋 전 테스트 강제
+# 커밋 전 테스트(전체 게이트) 강제
 #
 # Claude Code 의 PreToolUse(Bash) 훅으로 붙는다(`.claude/settings.json`). 표준입력으로 훅 JSON 을
-# 받아 **그 Bash 명령이 커밋인지** 보고, 커밋이면 테스트를 돌려 실패 시 도구 호출을 막는다.
+# 받아 **그 Bash 명령이 커밋인지** 보고, 커밋이면 게이트를 돌려 실패 시 도구 호출을 막는다.
 #
 # 왜 필요한가: "커밋 전에 테스트" 가 산문 규칙뿐이면 한 번 빠뜨렸을 때 깨진 채로 커밋된다.
 # 산문은 지켜지지 않는다 — 커밋 경로에 기계를 놓는다.
+#
+# ⚠️ **TEST_CMD 는 부분 테스트가 아니라 전체 게이트(`bash scripts/check.sh`)다** —
+#    `yarn test` 만 걸면 typecheck·lint·예산 가드가 커밋 경로에서 빠지고, 약속한 게이트를
+#    통과한 적 없는 커밋이 쌓인다. check.sh 의 GATE_STEPS 가 로컬 훅·CI·손 실행의
+#    단일 정의다. 테스트 하나만 도는 작은 저장소도 GATE_STEPS 를 그 한 단계로 채워
+#    check.sh 를 부른다 — 기본값을 바꾸는 곳은 여기가 아니라 scripts/docs-budget.conf 다.
 #
 # ⚠️ **git 훅(`core.hooksPath`)을 고르지 말 것** — 클론마다 사람이 설정해야 해서, 안 하면
 #    「있는 것처럼 보이는데 아무것도 안 하는」 가드가 된다. `.claude/settings.json` 은 커밋되므로
@@ -32,9 +38,9 @@ if [[ -z $root ]]; then
   root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 fi
 # ⚠️ 러너·PATH 는 **`scripts/docs-budget.conf` 에 둔다** — 여기 박으면 가드를 갱신할 때 사라진다.
-#    TEST_CMD    커밋 전에 돌릴 명령 (기본 `yarn test`)
+#    TEST_CMD    커밋 전에 돌릴 명령 (기본 `bash scripts/check.sh` — 전체 게이트)
 #    TEST_PATH   그 명령을 찾을 추가 PATH 접두 (예: 시스템 Node 가 없고 conda 로 깐 환경)
-TEST_CMD='yarn test'
+TEST_CMD='bash scripts/check.sh'
 TEST_PATH=''
 CONF="$root/scripts/docs-budget.conf"
 # shellcheck disable=SC1090
@@ -126,5 +132,9 @@ fi
 #    `passed \(` 만 보던 정규식은 그때 **빈 값**을 남겼다(로그가 있는데 건수가 없어, 훅이 실제로
 #    돌았는지 확인하는 유일한 단서가 반쪽이 됐다 — 실제로 겪었다).
 #    `skipped`·`todo`·`failed` 가 섞여도 마지막 괄호까지 통째로 집는다.
-trace allow "$(printf '%s\n' "$out" | grep -oE 'Tests +[0-9]+ passed[^(]*\([0-9]+\)' | tail -1)"
+# 게이트(check.sh)는 `✓ 게이트 통과 (Ns)` 를 마지막 줄로 남긴다 — 그 줄을 증거로 남기고,
+# 단일 테스트 러너를 TEST_CMD 로 둔 저장소는 기존처럼 테스트 건수를 집는다.
+gate_sum=$(printf '%s\n' "$out" | grep -E '^✓ ' | tail -1 | cut -c1-120)
+[ -n "$gate_sum" ] || gate_sum=$(printf '%s\n' "$out" | grep -oE 'Tests +[0-9]+ passed[^(]*\([0-9]+\)' | tail -1)
+trace allow "$gate_sum"
 exit 0
