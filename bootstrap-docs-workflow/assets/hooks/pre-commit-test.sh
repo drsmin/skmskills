@@ -122,15 +122,52 @@ if ((!have_node)) || ! command -v "$runner" >/dev/null 2>&1; then
 환경 복구 절차는 \`docs/recovery.md\` 에 있다(PATH 가 필요하면 conf 의 \`TEST_PATH\`)."
 fi
 
-if ! out=$(cd "$root" && eval "$TEST_CMD" 2>&1); then
-  # check.sh 는 비중단이다 — 모든 GATE_STEPS 를 끝까지 돌리고 마지막 줄에
-  # `✗ 게이트 실패 (Ns) — N단계 실패: 이름 …` 를 남긴다. 꼬리 30줄만 보여 주면 여러 단계가
-  # 실패했을 때 앞쪽 실패의 원인이 잘리므로, 요약 줄을 맨 앞에 붙이고 꼬리를 뒤에 둔다.
-  # 요약 줄이 없으면(단일 테스트 러너를 TEST_CMD 로 둔 저장소) 기존 문구 그대로다.
-  fail_sum=$(printf '%s\n' "$out" | grep -E '^✗ 게이트 실패 ' | tail -1 | cut -c1-200)
-  deny "커밋 전 \`$TEST_CMD\` 가 실패해서 커밋을 막았다${fail_sum:+ — ${fail_sum#✗ }}. 고친 뒤 다시 커밋한다 (마지막 30줄):
+# ⚠️ 실패 출력은 **그냥 꼬리만 자르지 않는다** — `check.sh` 는 비중단이라 여러 단계가 실패하면
+#    출력이 길어지고, 마지막 30줄만 보여 주면 앞 단계(예: pytest 요약)가 밀려 사라진다(리뷰 지적).
+#    check.sh 형식이면 마지막 요약줄을 맨 앞에 두고 실패 단계마다 머리와 꼬리를 모아 보여 준다.
+#    다른 테스트 러너면 출력 꼬리 60줄을 그대로 보여 준다.
+summarize_failure() { # $1 = `$TEST_CMD` 전체 출력
+  printf '%s\n' "$1" | awk '
+    function is_head(s) {
+      return s ~ /^✗ .+ 실패 \([0-9]+s\) — 출력 전문:$/ || s ~ /^✗ 소스 파일 [0-9]+줄 초과/
+    }
+    { line[NR] = $0 }
+    END {
+      n = 0; summary = ""
+      for (i = 1; i <= NR; i++) {
+        if (line[i] ~ /^✗ 게이트 실패 \(/) summary = line[i]
+        if (is_head(line[i])) { n++; head[n] = i }
+      }
+      if (n == 0) {
+        start = NR - 59; if (start < 1) start = 1
+        for (i = start; i <= NR; i++) print line[i]
+        exit
+      }
+      if (summary != "") print summary "\n"
+      for (b = 1; b <= n; b++) {
+        s = head[b]
+        e = (b < n) ? head[b + 1] - 1 : NR
+        for (i = s + 1; i <= e; i++)
+          if (line[i] ~ /^✗ 게이트 실패 \(/) { e = i - 1; break }
+        keep = (n > 1) ? 25 : 40
+        if (line[s] ~ /^✗ 소스 파일/) keep = 10
+        body = e - s
+        if (body > keep) {
+          print line[s] " … (앞 " (body - keep) "줄 생략)"
+          for (i = e - keep + 1; i <= e; i++) print line[i]
+        } else {
+          for (i = s; i <= e; i++) print line[i]
+        }
+        if (b < n) print ""
+      }
+    }
+  '
+}
 
-$(printf '%s\n' "$out" | tail -30)"
+if ! out=$(cd "$root" && eval "$TEST_CMD" 2>&1); then
+  deny "커밋 전 \`$TEST_CMD\` 가 실패해서 커밋을 막았다. 고친 뒤 다시 커밋한다.
+
+$(summarize_failure "$out")"
 fi
 
 # ⚠️ 건너뛴 테스트가 있으면 vitest 가 `Tests  627 passed | 1 skipped (628)` 로 찍는다 —

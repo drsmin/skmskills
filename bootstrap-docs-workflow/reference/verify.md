@@ -136,6 +136,35 @@ echo "expect 1, got $rc"; printf '%s\n' "$out" | grep -E 'one-cause|two-cause|�
 cp /tmp/conf.bak scripts/docs-budget.conf
 ```
 
+**And the commit hook's failure message (`pre-commit-test.sh`)** — the gate runs every step, so the
+deny reason must keep every failing step's cause instead of only the last 30 lines. For `check.sh`
+output it lifts the `✗ 게이트 실패` summary line first, then a head + tail per failing step (25 tail
+lines each when several fail, 40 when one, 10 for a source-size block); any other runner's output
+gets a plain 60-line tail:
+
+```bash
+# 훅은 node 가 있어야 JSON 을 낸다(없으면 stderr 로 사유를 내고 exit 2). git commit 을 담은 훅 JSON 을 표준입력으로 준다.
+cp scripts/docs-budget.conf /tmp/conf.bak
+cat >> scripts/docs-budget.conf <<'EOF'
+GATE_STEPS='fail-one|bash -c "seq 1 60; echo one-cause >&2; exit 1"
+fail-two|bash -c "echo two-cause >&2; exit 1"
+ok|true'
+EOF
+payload='{"tool_input":{"command":"git commit -m hook-check"}}'
+printf '%s' "$payload" | bash scripts/hooks/pre-commit-test.sh |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["hookSpecificOutput"]["permissionDecisionReason"])' |
+  grep -E '게이트 실패|fail-one 실패|fail-two 실패|one-cause|two-cause|줄 생략'
+# expect: 요약 줄(fail-one fail-two) + fail-one 머리(…줄 생략)와 꼬리(one-cause) + fail-two 머리와 원인(two-cause)
+
+cat >> scripts/docs-budget.conf <<'EOF'
+TEST_CMD='bash -c "seq 1 100; exit 1"'
+EOF
+printf '%s' "$payload" | bash scripts/hooks/pre-commit-test.sh |
+  python3 -c 'import json,sys; r=json.load(sys.stdin)["hookSpecificOutput"]["permissionDecisionReason"]; b=r.split("\n\n",1)[1].splitlines(); print(len(b), b[0], b[-1])'
+# expect: 60 41 100 — check.sh 형식이 아닌 러너는 꼬리 60줄
+cp /tmp/conf.bak scripts/docs-budget.conf
+```
+
 Finally, run `bash scripts/session-brief.sh` and read the output. It should be a few thousand
 characters, end at the index table (no decision bodies, at most `DEC_ROWS` index rows), and print
 exactly one todo phase.

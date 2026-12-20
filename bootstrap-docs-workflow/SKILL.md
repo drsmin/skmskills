@@ -208,7 +208,7 @@ bash scripts/install-hooks.sh
  "SessionStart":[
   {"matcher":"startup|clear|compact|resume|fork","hooks":[{"type":"command","command":"bash \"${CLAUDE_PROJECT_DIR:-.}/scripts/hooks/session-start-brief.sh\"","timeout":30}]}],
  "PreToolUse":[
-  {"matcher":"Bash","hooks":[{"type":"command","command":"bash \"${CLAUDE_PROJECT_DIR:-.}/scripts/hooks/pre-commit-test.sh\"","timeout":300}]},
+  {"matcher":"Bash","hooks":[{"type":"command","command":"bash \"${CLAUDE_PROJECT_DIR:-.}/scripts/hooks/pre-commit-test.sh\"","timeout":600}]},
   {"matcher":"Read","hooks":[{"type":"command","command":"bash \"${CLAUDE_PROJECT_DIR:-.}/scripts/hooks/pre-read-size.sh\"","timeout":10}]}]
 }}
 ```
@@ -217,7 +217,8 @@ bash scripts/install-hooks.sh
 확인하고(`python3 -m json.tool .claude/settings.json`) 세 훅 배선이 다 들어갔는지
 `bash scripts/self-check.sh` 로 본다(배선이 빠지거나 JSON 이 깨지면 exit 1). `TEST_CMD` 는
 부분 테스트(`yarn test` 등)가 아니라 **전체 게이트** `bash scripts/check.sh` 가 기본이다 —
-테스트만 걸면 typecheck·lint·예산 가드가 커밋 경로에서 빠진다.
+테스트만 걸면 typecheck·lint·예산 가드가 커밋 경로에서 빠진다. 훅 `timeout` 은 전체 게이트
+실행 시간(실측 4~5분)을 고려해 `600`초다.
 
 **왜 `SessionStart` 가 필요한가**: 「브리핑 한 번이 세션 시작 읽기의 전부다」라고 적어 둔 **뒤에도**
 읽는 쪽이 `head -120` 으로 잘랐다 — 어느 저장소 실측에서 **10세션 중 2세션이 네 조각 중 셋을 아예

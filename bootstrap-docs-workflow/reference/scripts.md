@@ -65,9 +65,12 @@
   (`bash scripts/check.sh`), CI (`templates/github-ci.yml`) and manual runs all call it — a partial
   test command in the hook would let typecheck/lint/the budget guard drop out of the commit path.
   The commit hook (`pre-commit-test.sh`) lifts that `✗ 게이트 실패` summary line to the top of its
-  deny reason and records the `✓ 게이트 통과` line in `.git/pre-commit-test.log`. Verify the failure
-  path: plant a type error, confirm the cause line shows, revert — and plant two failing steps,
-  confirm both outputs and the summary line appear.
+  deny reason, then keeps each failing step's head + tail (25 tail lines per step when several fail,
+  40 when one, 10 for a source-size block — a plain 30-line tail dropped earlier stages), and for
+  output that is not `check.sh`'s format (a single test runner) keeps the last 60 lines. It records
+  the `✓ 게이트 통과` line in `.git/pre-commit-test.log`. Verify the failure path: plant a type
+  error, confirm the cause line shows, revert — and plant two failing steps, confirm both stages'
+  causes and the summary line appear.
 - `session-cost.py` — read-only, `python3 -I scripts/session-cost.py`. Reads the session transcripts'
   `usage` and prints per session the first call's input tokens (baseline), the peak (in-session
   growth), and which tool results grew the conversation. The guard measures what the docs *would*
